@@ -1,4 +1,4 @@
-# cpp
+# ccp
 
 While going from hostel to college and from college to hostel, there's always problem with my laptop connecting to wifi and opening captative portal, this is the same experienced by my fellow classmates and hostelmates.
 
@@ -14,7 +14,7 @@ The app uses the connectivity check and form fields from the CLI. It reads the p
 
 Run `npm ci` after installing the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Use `npm run tauri -- dev` to run on desktop or `npm run tauri -- build` to package the desktop app.
 
-For an Android test APK, install the SDK and NDK and add the ARM64 Rust target with `rustup target add aarch64-linux-android`. Set `ANDROID_HOME` and `NDK_HOME` and run `npm run tauri -- android build --debug --apk --target aarch64`. The APK appears under `src-tauri/gen/android/app/build/outputs/apk/`. The **Build cpp** GitHub Actions workflow also produces an APK and desktop installers.
+For an Android test APK, install the SDK and NDK and add the ARM64 Rust target with `rustup target add aarch64-linux-android`. Set `ANDROID_HOME` and `NDK_HOME` and run `npm run tauri -- android build --debug --apk --target aarch64`. The APK appears under `src-tauri/gen/android/app/build/outputs/apk/`. The **Build ccp** GitHub Actions workflow also produces an APK and desktop installers.
 
 ### Command-line app
 

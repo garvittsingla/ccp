@@ -9,7 +9,7 @@ use tauri::{
 pub fn plugin() -> TauriPlugin<Wry> {
     Builder::new("campus")
         .setup(|app, api| {
-            app.manage(api.register_android_plugin("app.cpp.portal", "CampusPlugin")?);
+            app.manage(api.register_android_plugin("app.ccp.portal", "CampusPlugin")?);
             Ok(())
         })
         .build()

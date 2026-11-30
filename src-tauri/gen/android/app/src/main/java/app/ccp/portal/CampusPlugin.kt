@@ -1,4 +1,4 @@
-package app.cpp.portal
+package app.ccp.portal
 
 import android.app.Activity
 import android.content.Context
@@ -13,22 +13,55 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.InputStream
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.net.URL
 import java.security.KeyStore
+import java.security.cert.CertificateException
+import java.security.cert.CertificateFactory
+import java.security.cert.CertPathValidatorException
+import java.security.cert.X509Certificate
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLPeerUnverifiedException
+import javax.net.ssl.TrustManagerFactory
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
 @TauriPlugin
 class CampusPlugin(activity: Activity) : Plugin(activity) {
+    private companion object {
+        const val CAMPUS_PORTAL_HOST = "192.168.100.1"
+    }
+
     private val cm = activity.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val prefs = activity.getSharedPreferences("portal", Context.MODE_PRIVATE)
     private val alias = "campus-login"
     private val cipherName = "AES/GCM/NoPadding"
+    private val campusCertificate by lazy {
+        activity.resources.openRawResource(R.raw.campus_portal).use {
+            CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate
+        }
+    }
+    private val campusSocketFactory by lazy {
+        val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+            load(null)
+            setCertificateEntry("campus-portal", campusCertificate)
+        }
+        val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
+            init(store)
+        }
+        SSLContext.getInstance("TLS").apply { init(null, trust.trustManagers, null) }.socketFactory
+    }
 
     private fun wifiNetworks() = cm.allNetworks.filter {
         cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
@@ -47,30 +80,37 @@ class CampusPlugin(activity: Activity) : Plugin(activity) {
     @Command
     fun request(invoke: Invoke) {
         thread {
+            val args = invoke.getArgs()
+            val form = args.getString("form", null)
+            val stage = if (form == null) "Connectivity check" else "Portal login"
+            var host = ""
             try {
-                val args = invoke.getArgs()
+                val url = URL(args.getString("url"))
+                host = url.host
                 val wifi = wifiNetworks().find { it.toString() == args.getString("network") }
                 if (wifi == null) {
                     invoke.reject("The Wi-Fi connection changed. Try again.")
                     return@thread
                 }
-                val connection = wifi.openConnection(URL(args.getString("url"))) as HttpURLConnection
+                val connection = wifi.openConnection(url) as HttpURLConnection
                 try {
                     connection.instanceFollowRedirects = false
                     connection.connectTimeout = 10000
                     connection.readTimeout = 10000
                     connection.useCaches = false
-                    val isLogin = !args.isNull("form")
-                    if (isLogin) {
+                    if (form != null) {
+                        if (connection is HttpsURLConnection && host == CAMPUS_PORTAL_HOST) {
+                            useCampusCertificate(connection)
+                        }
                         connection.requestMethod = "POST"
                         connection.doOutput = true
                         connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-                        val body = args.getString("form").toByteArray(Charsets.UTF_8)
+                        val body = form.toByteArray(Charsets.UTF_8)
                         connection.setFixedLengthStreamingMode(body.size)
                         connection.outputStream.use { it.write(body) }
                     }
                     val status = connection.responseCode
-                    val body = if (isLogin) {
+                    val body = if (form != null) {
                         val stream = if (status >= 400) connection.errorStream else connection.inputStream
                         readResponse(stream)
                     } else null
@@ -83,8 +123,33 @@ class CampusPlugin(activity: Activity) : Plugin(activity) {
                     connection.disconnect()
                 }
             } catch (e: Exception) {
-                invoke.reject("The Wi-Fi request failed. Check the connection and the portal certificate.")
+                invoke.reject("$stage failed at $host. ${requestFailure(e)}")
             }
+        }
+    }
+
+    private fun useCampusCertificate(connection: HttpsURLConnection) {
+        campusCertificate.checkValidity()
+        connection.sslSocketFactory = campusSocketFactory
+        // The portal presents CN=Captive_Portal and has no IP subject alternative name.
+        // Require the exact bundled certificate to identify the server at this address.
+        connection.hostnameVerifier = HostnameVerifier { host, session ->
+            host == CAMPUS_PORTAL_HOST && session.peerCertificates.firstOrNull() == campusCertificate
+        }
+    }
+
+    private fun requestFailure(error: Exception): String {
+        val certificateFailure = generateSequence<Throwable>(error) { it.cause }.any {
+            it is CertificateException || it is CertPathValidatorException || it is SSLPeerUnverifiedException
+        }
+        if (certificateFailure) return "Android could not verify the HTTPS certificate."
+        return when (error) {
+            is SSLException -> "Android could not establish a secure HTTPS connection."
+            is UnknownHostException -> "The Wi-Fi network could not resolve this host (DNS)."
+            is SocketTimeoutException -> "The request timed out on Wi-Fi."
+            is ConnectException, is NoRouteToHostException -> "The Wi-Fi network could not reach this host."
+            is SecurityException -> "Android blocked access to the Wi-Fi network."
+            else -> "Network error (${error.javaClass.simpleName})."
         }
     }
 

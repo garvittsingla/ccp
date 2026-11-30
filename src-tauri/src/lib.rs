@@ -125,7 +125,7 @@ pub fn run() {
     builder
         .invoke_handler(tauri::generate_handler![saved_username, save_login, login])
         .run(tauri::generate_context!())
-        .expect("could not start cpp");
+        .expect("could not start ccp");
 }
 
 #[cfg(test)]

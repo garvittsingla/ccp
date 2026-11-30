@@ -1,11 +1,11 @@
 [package]
-name = "cpp-portal"
+name = "ccp-portal"
 version = "0.1.0"
 edition = "2021"
 description = "Campus Wi-Fi portal login"
 
 [lib]
-name = "cpp_portal_lib"
+name = "ccp_portal_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

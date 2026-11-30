@@ -1,4 +1,4 @@
-name: Build cpp
+name: Build ccp
 on: workflow_dispatch
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
       - run: npm run tauri -- build --ci --bundles ${{ matrix.bundle }}
       - uses: actions/upload-artifact@v4
         with:
-          name: cpp-${{ runner.os }}
+          name: ccp-${{ runner.os }}
           path: src-tauri/target/release/bundle/**/${{ matrix.artifact }}
           if-no-files-found: error
 
@@ -61,9 +61,9 @@ jobs:
         run: |
           export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           npm run tauri -- android build --ci --debug --apk --target aarch64
-          cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$RUNNER_TEMP/cpp-android-arm64.apk"
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$RUNNER_TEMP/ccp-android-arm64.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: cpp-android-arm64
-          path: ${{ runner.temp }}/cpp-android-arm64.apk
+          name: ccp-android-arm64
+          path: ${{ runner.temp }}/ccp-android-arm64.apk
           if-no-files-found: error

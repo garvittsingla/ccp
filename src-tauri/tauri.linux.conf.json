@@ -1,9 +1,9 @@
 {
-  "productName": "cpp-portal",
+  "productName": "ccp-portal",
   "bundle": {
     "linux": {
-      "deb": { "desktopTemplate": "cpp.desktop" },
-      "rpm": { "desktopTemplate": "cpp.desktop" }
+      "deb": { "desktopTemplate": "ccp.desktop" },
+      "rpm": { "desktopTemplate": "ccp.desktop" }
     }
   }
 }

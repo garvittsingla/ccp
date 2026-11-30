@@ -1,4 +1,4 @@
-package app.cpp.portal
+package app.ccp.portal
 
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge

@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=cpp
+Name=ccp
 Comment=Campus Wi-Fi portal login
 Exec={{exec}}{{exec_arg}}
 Icon={{icon}}

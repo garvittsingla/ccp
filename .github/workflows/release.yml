@@ -57,7 +57,7 @@ jobs:
           overwrite: true
 
   desktop:
-    name: Build cpp (${{ matrix.os }})
+    name: Build ccp (${{ matrix.os }})
     if: github.ref_type == 'tag'
     strategy:
       fail-fast: false
@@ -87,13 +87,13 @@ jobs:
       - run: npm run tauri -- build --ci --bundles ${{ matrix.bundle }}
       - uses: actions/upload-artifact@v7
         with:
-          name: release-cpp-${{ runner.os }}
+          name: release-ccp-${{ runner.os }}
           path: src-tauri/target/release/bundle/${{ matrix.bundle }}/${{ matrix.artifact }}
           if-no-files-found: error
           overwrite: true
 
   android:
-    name: Build cpp (Android ARM64)
+    name: Build ccp (Android ARM64)
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
@@ -115,14 +115,18 @@ jobs:
           cmdline-tools-version: '14742923'
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358'
       - name: Build debug-signed APK
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_PROFILE_DEV_OPT_LEVEL: s
+          CARGO_PROFILE_DEV_STRIP: symbols
         run: |
           export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           npm run tauri -- android build --ci --debug --apk --target aarch64
-          cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$RUNNER_TEMP/cpp-android-arm64.apk"
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "$RUNNER_TEMP/ccp-android-arm64.apk"
       - uses: actions/upload-artifact@v7
         with:
-          name: release-cpp-android-arm64
-          path: ${{ runner.temp }}/cpp-android-arm64.apk
+          name: release-ccp-android-arm64
+          path: ${{ runner.temp }}/ccp-android-arm64.apk
           if-no-files-found: error
           overwrite: true
 
@@ -149,4 +153,4 @@ jobs:
             dist/*.deb
             dist/*.exe
             dist/*.dmg
-            dist/cpp-android-arm64.apk
+            dist/ccp-android-arm64.apk

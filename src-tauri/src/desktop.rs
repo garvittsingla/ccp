@@ -62,7 +62,7 @@ impl Session {
 }
 
 fn entry() -> Result<Entry, String> {
-    Entry::new("app.cpp.portal", "campus-login")
+    Entry::new("app.ccp.portal", "campus-login")
         .map_err(|_| "Device credential storage is unavailable.".into())
 }
 

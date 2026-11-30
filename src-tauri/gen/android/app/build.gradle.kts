@@ -16,9 +16,9 @@ val tauriProperties = Properties().apply {
 
 android {
     compileSdk = 36
-    namespace = "app.cpp.portal"
+    namespace = "app.ccp.portal"
     defaultConfig {
-        applicationId = "app.cpp.portal"
+        applicationId = "app.ccp.portal"
         minSdk = 24
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
