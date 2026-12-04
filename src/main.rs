@@ -39,40 +39,69 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // No arguments: load saved credentials and authenticate.
     if args.len() == 1 {
-        let path = credentials_path();
+        let (username, password) = match load_credentials()? {
+            Some(creds) => creds,
+            None => return Ok(()),
+        };
 
-        if !Path::new(&path).exists() {
-            println!("Credentials not found. Run `ccp set` first.");
-            return Ok(());
-        }
+        authenticate_once(&username, &password)?;
+        return Ok(());
+    }
 
-        let mut file = File::open(&path)?;
-        let mut contents = String::new();
-        file.read_to_string(&mut contents)?;
+    if args.len() > 1 && args[1] == "watch" {
+        let interval_secs = parse_interval_arg(&args).unwrap_or(30);
 
-        let mut lines = contents.lines();
+        let (username, password) = match load_credentials()? {
+            Some(creds) => creds,
+            None => return Ok(()),
+        };
 
-        let username = lines.next().unwrap_or("").trim();
-        let password = lines.next().unwrap_or("").trim();
+        println!(
+            "Watching connectivity every {}s. Press Ctrl+C to stop.",
+            interval_secs
+        );
 
-        if username.is_empty() || password.is_empty() {
-            println!("Username or password missing in credentials file.");
-            return Ok(());
-        }
-
-        let url = "http://connectivitycheck.gstatic.com/generate_204";
-
-        match check_login_status(url) {
-            Ok(redirect_url) => {
-                println!("Portal URL: {}", redirect_url);
-
-                login_portal(
-                    &redirect_url,
-                    username,
-                    password,
-                )?;
+        let mut was_connected = false;
+        loop {
+            match check_login_status(CONNECTIVITY_URL) {
+                Ok(ConnectionStatus::AlreadyConnected) => {
+                    if !was_connected {
+                        println!("Already connected.");
+                        was_connected = true;
+                    }
+                }
+                Ok(ConnectionStatus::PortalRedirect(redirect_url)) => {
+                    was_connected = false;
+                    println!("Portal detected: {}", redirect_url);
+                    if let Err(e) = login_portal(&redirect_url, &username, &password) {
+                        eprintln!("Login error: {}", e);
+                    }
+                }
+                Ok(ConnectionStatus::Unknown(status)) => {
+                    was_connected = false;
+                    println!("Unknown connectivity state (HTTP {}).", status);
+                }
+                Err(e) => {
+                    was_connected = false;
+                    eprintln!("Error: {}", e);
+                }
             }
 
+            tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
+        }
+    }
+
+    if args.len() > 1 && args[1] == "status" {
+        match check_login_status(CONNECTIVITY_URL) {
+            Ok(ConnectionStatus::AlreadyConnected) => {
+                println!("Already connected.");
+            }
+            Ok(ConnectionStatus::PortalRedirect(redirect_url)) => {
+                println!("Captive portal detected: {}", redirect_url);
+            }
+            Ok(ConnectionStatus::Unknown(status)) => {
+                println!("Unknown connectivity state (HTTP {}).", status);
+            }
             Err(e) => {
                 println!("Error: {}", e);
             }
@@ -81,11 +110,83 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    if args.len() > 1 && args[1] == "dns" {
+        let preset = args.get(2).map(|s| s.as_str()).unwrap_or("cloudflare");
+        configure_dns(preset)?;
+        return Ok(());
+    }
+
+    if args.len() > 1 && (args[1] == "--version" || args[1] == "-V") {
+        println!("ccp {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+
     println!("Usage:");
-    println!("  ccp       Authenticate using saved credentials");
-    println!("  ccp set   Save username and password");
+    println!("  ccp                             Authenticate using saved credentials");
+    println!("  ccp set                         Save username and password");
+    println!("  ccp status                      Check internet / captive portal status");
+    println!("  ccp watch [--interval <secs>]   Auto-reconnect on captive portal");
+    println!("  ccp dns [cloudflare|quad9|auto] Set Windows DNS (default: cloudflare 1.1.1.1)");
+    println!("  ccp --version                   Print version information");
+    println!("  ccp --help                      Show this help message");
 
     Ok(())
+}
+
+const CONNECTIVITY_URL: &str = "http://connectivitycheck.gstatic.com/generate_204";
+
+fn load_credentials() -> Result<Option<(String, String)>, Box<dyn std::error::Error>> {
+    let path = credentials_path();
+
+    if !Path::new(&path).exists() {
+        println!("Credentials not found. Run `ccp set` first.");
+        return Ok(None);
+    }
+
+    let mut file = File::open(&path)?;
+    let mut contents = String::new();
+    file.read_to_string(&mut contents)?;
+
+    let mut lines = contents.lines();
+    let username = lines.next().unwrap_or("").trim().to_string();
+    let password = lines.next().unwrap_or("").trim().to_string();
+
+    if username.is_empty() || password.is_empty() {
+        println!("Username or password missing in credentials file.");
+        return Ok(None);
+    }
+
+    Ok(Some((username, password)))
+}
+
+fn authenticate_once(
+    username: &str,
+    password: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match check_login_status(CONNECTIVITY_URL) {
+        Ok(ConnectionStatus::AlreadyConnected) => {
+            println!("Already connected.");
+        }
+        Ok(ConnectionStatus::PortalRedirect(redirect_url)) => {
+            println!("Portal URL: {}", redirect_url);
+            login_portal(&redirect_url, username, password)?;
+        }
+        Ok(ConnectionStatus::Unknown(status)) => {
+            println!("No redirect URL found (HTTP {}). You may already be connected.", status);
+        }
+        Err(e) => {
+            println!("Error: {}", e);
+        }
+    }
+
+    Ok(())
+}
+
+fn parse_interval_arg(args: &[String]) -> Option<u64> {
+    args.windows(2)
+        .find(|w| w[0] == "--interval")
+        .and_then(|w| w[1].parse::<u64>().ok())
+        .filter(|&secs| secs > 0)
 }
 
 fn login_portal(
@@ -93,46 +194,27 @@ fn login_portal(
     username: &str,
     password: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout(std::time::Duration::from_secs(15))
+        .build();
 
-    let output = Command::new("curl")
-        .arg("-k")
-        .arg("-sS")
-        .arg("-v")
-        .arg(redirect_url)
-        .arg("-X")
-        .arg("POST")
-        .arg("-H")
-        .arg("Content-Type: application/x-www-form-urlencoded")
-        .arg("--data-urlencode")
-        .arg("inputStr=")
-        .arg("--data-urlencode")
-        .arg(format!("escapeUser={}", username))
-        .arg("--data-urlencode")
-        .arg("preauthid=")
-        .arg("--data-urlencode")
-        .arg(format!("user={}", username))
-        .arg("--data-urlencode")
-        .arg(format!("passwd={}", password))
-        .arg("--data-urlencode")
-        .arg("ok=Login")
-        .arg("-w")
-        .arg("\n%{http_code}")
-        .output()?;
+    let result = agent.post(redirect_url).send_form(&[
+        ("inputStr", ""),
+        ("escapeUser", username),
+        ("preauthid", ""),
+        ("user", username),
+        ("passwd", password),
+        ("ok", "Login"),
+    ]);
 
-    if !output.status.success() {
-        eprintln!("Curl failed: {}", String::from_utf8_lossy(&output.stderr));
-        return Err("Login request failed.".into());
-    }
-
-    let response = String::from_utf8_lossy(&output.stdout);
-    let mut parts = response.rsplitn(2, '\n');
-
-    let http_status = parts.next().unwrap_or("").trim();
-    let body = parts.next().unwrap_or("");
+    let (http_status, body) = match result {
+        Ok(resp) => (resp.status(), resp.into_string().unwrap_or_default()),
+        Err(ureq::Error::Status(code, resp)) => (code, resp.into_string().unwrap_or_default()),
+        Err(e) => return Err(format!("Login request failed: {}", e).into()),
+    };
 
     println!("HTTP Status: {}", http_status);
-
-    eprintln!("{}", String::from_utf8_lossy(&output.stderr));
 
     let body_lower = body.to_lowercase();
 
@@ -153,7 +235,7 @@ fn login_portal(
     }
 
     match http_status {
-        "200" | "301" | "302" | "303" => {
+        200 | 301 | 302 | 303 => {
             println!("Login request completed.");
             println!("Check your internet connection to confirm authentication.");
         }
@@ -165,51 +247,93 @@ fn login_portal(
     Ok(())
 }
 
-fn check_login_status(url: &str) -> Result<String, Box<dyn std::error::Error>> {
-    let output = Command::new("curl")
-        .args([
-            "-sS",
-            "-D", "-",
-            "-o", "/dev/null",
-            "--max-time", "10",
-            url,
-        ])
-        .output()?;
-
-    if !output.status.success() {
-        return Err(format!(
-            "Connectivity check failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ).into());
-    }
-
-    let headers = String::from_utf8_lossy(&output.stdout);
-
-    println!("Response headers:\n{}", headers);
-
-    for line in headers.lines() {
-        if line.to_lowercase().starts_with("location:") {
-            return Ok(line["location:".len()..].trim().to_string());
-        }
-    }
-
-    Err("No redirect URL found. You may already be connected.".into())
+#[derive(Debug, PartialEq, Eq)]
+enum ConnectionStatus {
+    AlreadyConnected,
+    PortalRedirect(String),
+    Unknown(String),
 }
 
-fn credentials_path() -> PathBuf {
-    let home = env::var("HOME").expect("HOME environment variable not set");
+fn check_login_status(url: &str) -> Result<ConnectionStatus, Box<dyn std::error::Error>> {
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout(std::time::Duration::from_secs(10))
+        .build();
 
+    match agent.get(url).call() {
+        Ok(resp) => {
+            if resp.status() == 204 {
+                Ok(ConnectionStatus::AlreadyConnected)
+            } else if let Some(loc) = resp.header("location") {
+                Ok(ConnectionStatus::PortalRedirect(loc.to_string()))
+            } else {
+                Ok(ConnectionStatus::Unknown(resp.status().to_string()))
+            }
+        }
+        Err(ureq::Error::Status(code, resp)) => {
+            if let Some(loc) = resp.header("location") {
+                Ok(ConnectionStatus::PortalRedirect(loc.to_string()))
+            } else {
+                Ok(ConnectionStatus::Unknown(code.to_string()))
+            }
+        }
+        Err(e) => Err(format!("Connectivity check failed: {}", e).into()),
+    }
+}
+
+fn configure_dns(preset: &str) -> Result<(), Box<dyn std::error::Error>> {
+    if !cfg!(windows) {
+        println!("`ccp dns` is currently supported on Windows only.");
+        return Ok(());
+    }
+
+    let ps_cmd = match preset {
+        "cloudflare" | "1.1.1.1" => {
+            "Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | Set-DnsClientServerAddress -ServerAddresses ('1.1.1.1','1.0.0.1')"
+        }
+        "quad9" | "9.9.9.9" => {
+            "Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | Set-DnsClientServerAddress -ServerAddresses ('9.9.9.9','149.112.112.112')"
+        }
+        "auto" | "dhcp" | "reset" => {
+            "Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | Set-DnsClientServerAddress -ResetServerAddresses"
+        }
+        _ => {
+            println!("Unknown DNS preset '{}'. Use: cloudflare, quad9, or auto.", preset);
+            return Ok(());
+        }
+    };
+
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-Command", ps_cmd])
+        .output()?;
+
+    if output.status.success() {
+        println!("DNS updated ({}) on active network adapters.", preset);
+    } else {
+        let err = String::from_utf8_lossy(&output.stderr);
+        eprintln!("Failed to update DNS (try running as Administrator): {}", err.trim());
+    }
+
+    Ok(())
+}
+
+fn home_dir() -> String {
+    env::var("HOME")
+        .or_else(|_| env::var("USERPROFILE"))
+        .expect("Neither HOME nor USERPROFILE environment variable is set")
+}
+
+fn credentials_path_from_home(home: &str) -> PathBuf {
     let mut path = PathBuf::from(home);
-    path.push(".config/ccp/credentials.txt");
+    path.push(".config");
+    path.push("ccp");
+    path.push("credentials.txt");
 
     path
 }
 
-fn check_credentials_path() {
-    let path = credentials_path();
-    let exists = Path::new(&path).exists();
-
-    println!("Exists: {}", exists);
+fn credentials_path() -> PathBuf {
+    credentials_path_from_home(&home_dir())
 }
 
 fn create_path() -> std::io::Result<File> {
@@ -220,4 +344,21 @@ fn create_path() -> std::io::Result<File> {
     }
 
     File::create(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_credentials_path_from_home() {
+        let path = credentials_path_from_home("C:\\Users\\Shiva");
+        assert!(path.ends_with(Path::new(".config").join("ccp").join("credentials.txt")));
+    }
+
+    #[test]
+    fn test_parse_interval_arg() {
+        let args = vec!["ccp".into(), "watch".into(), "--interval".into(), "15".into()];
+        assert_eq!(parse_interval_arg(&args), Some(15));
+    }
 }
